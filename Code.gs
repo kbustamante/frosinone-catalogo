@@ -93,8 +93,10 @@ function manejarLooks_(d) {
     return { ok: true, outfit: llamarGemini_([{ text: texto },
       { inlineData: { mimeType: d.imagen.mimeType, data: d.imagen.data } }], key) };
   }
-  if (d.accion === 'publicar') {
-    validarImagen_(d.imagen);
+  if (d.accion === 'publicar' || d.accion === 'editar') {
+    const editando = d.accion === 'editar';
+    // Al editar, la imagen es opcional: si no llega, se conserva la actual
+    if (!editando || d.imagen) validarImagen_(d.imagen);
     const outfit = {};
     CAMPOS.forEach(function (c) {
       outfit[c] = String((d.outfit || {})[c] || '').trim().slice(0, 600);
@@ -107,10 +109,27 @@ function manejarLooks_(d) {
     });
     return conBloqueo_(function () {
       const alm = almacen_();
-      const id = Utilities.getUuid();
-      const archivo = alm.carpeta.createFile(Utilities.newBlob(
-        Utilities.base64Decode(d.imagen.data), d.imagen.mimeType, 'look-' + id + '.jpg'));
-      alm.hoja.appendRow([id].concat(claves, [JSON.stringify(outfit), archivo.getId(), new Date()]));
+      let i = -1;
+      let anterior = null;
+      if (editando) {
+        const filas = filas_();
+        i = filas.map(function (f) { return f[0]; }).indexOf(d.id);
+        if (i < 0) throw new Error('Look no encontrado');
+        anterior = filas[i][5];
+      }
+      const id = editando ? d.id : Utilities.getUuid();
+      let archivoId = anterior;
+      if (d.imagen) {
+        archivoId = alm.carpeta.createFile(Utilities.newBlob(
+          Utilities.base64Decode(d.imagen.data), d.imagen.mimeType, 'look-' + id + '.jpg')).getId();
+      }
+      const fila = [id].concat(claves, [JSON.stringify(outfit), archivoId, new Date()]);
+      if (editando) {
+        alm.hoja.getRange(i + 2, 1, 1, fila.length).setValues([fila]);
+        if (d.imagen) DriveApp.getFileById(anterior).setTrashed(true);
+      } else {
+        alm.hoja.appendRow(fila);
+      }
       return { ok: true, id: id };
     });
   }

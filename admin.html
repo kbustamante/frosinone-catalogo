@@ -19,6 +19,9 @@
   #msg{position:sticky;bottom:10px;background:#1C1917;color:#fff;padding:12px;border-radius:9px}
   .look{display:flex;justify-content:space-between;align-items:center;gap:10px;border-top:1px solid #eee;padding:8px 0;font-size:13px}
   .look button{margin:0;background:#991b1b}
+  .look span{flex:1}
+  .look button.editar{background:#8b5a2b}
+  #cancelar{background:#57534e}
 </style>
 </head>
 <body>
@@ -34,7 +37,7 @@
 
   <div id="panel" hidden>
     <section>
-      <h2>Nuevo look</h2>
+      <h2 id="tituloForm">Nuevo look</h2>
       <label for="producto">Cartera</label><select id="producto"></select>
       <label for="color">Color</label><select id="color"></select>
       <label for="ocasion">Ocasión</label>
@@ -55,6 +58,7 @@
         <label>Consejo de color</label><textarea data-c="consejoColorimetria"></textarea>
       </div>
       <button id="publicar">2. Publicar</button>
+      <button id="cancelar" type="button" hidden>Cancelar edición</button>
     </section>
     <section><h2>Looks publicados</h2><div id="lista"></div></section>
   </div>
@@ -63,7 +67,7 @@
 <script>
 const URL_API = 'https://script.google.com/macros/s/AKfycbwcMoNuzJ0avuw7tM4JesqAJXH91lAXjGJnMufnzFTvlJU_uoR55tMP8o7ewU-UsyFSFA/exec';
 const $ = function (id) { return document.getElementById(id); };
-let clave = '', productos = [], imagen = null;
+let clave = '', productos = [], imagen = null, editId = null;
 
 function aviso(t) { $('msg').textContent = t; $('msg').hidden = !t; }
 
@@ -104,10 +108,18 @@ async function cargarLista() {
     b.onclick = async function () {
       if (b.dataset.seguro !== '1') { b.dataset.seguro = '1'; b.textContent = '¿Seguro?'; return; }
       b.disabled = true;
-      try { await api({ accion: 'eliminar', id: l.id }); await cargarLista(); aviso('Look eliminado'); }
+      try { await api({ accion: 'eliminar', id: l.id }); if (editId === l.id) limpiar(); await cargarLista(); aviso('Look eliminado'); }
       catch (e) { aviso('Error: ' + e.message); b.disabled = false; }
     };
-    fila.append(t, b);
+    const ed = document.createElement('button');
+    ed.className = 'editar';
+    ed.textContent = 'Editar';
+    ed.onclick = async function () {
+      ed.disabled = true;
+      try { await editar(l); } catch (e) { aviso('Error: ' + e.message); }
+      ed.disabled = false;
+    };
+    fila.append(t, ed, b);
     $('lista').append(fila);
   });
 }
@@ -147,24 +159,59 @@ $('foto').onchange = async function () {
   } catch (e) { aviso('No se pudo leer la imagen. Usa JPG o PNG.'); }
 };
 
+function modo(id) {
+  editId = id;
+  $('tituloForm').textContent = id ? 'Editar look' : 'Nuevo look';
+  $('publicar').textContent = id ? 'Guardar cambios' : '2. Publicar';
+  $('cancelar').hidden = !id;
+}
+
+function limpiar() {
+  modo(null);
+  imagen = null;
+  $('foto').value = '';
+  $('vista').hidden = true;
+  document.querySelectorAll('[data-c]').forEach(function (el) { el.value = ''; });
+}
+$('cancelar').onclick = function () { limpiar(); aviso(''); };
+
+async function editar(l) {
+  aviso('Cargando el look…');
+  const actual = (await api({ accion: 'imagen', id: l.id })).imagen;
+  limpiar();
+  modo(l.id);
+  $('producto').value = l.productoId;
+  colores();
+  $('color').value = l.color;
+  $('ocasion').value = l.ocasion;
+  document.querySelectorAll('[data-c]').forEach(function (el) { el.value = l.outfit[el.dataset.c] || ''; });
+  $('vista').src = actual;
+  $('vista').hidden = false;
+  $('tituloForm').scrollIntoView();
+  aviso('Cambia lo que necesites y pulsa "Guardar cambios".');
+}
+
 function datos() {
-  if (!imagen) throw new Error('Primero sube la imagen del outfit');
-  return { imagen: imagen, productoId: $('producto').value, producto: $('producto').selectedOptions[0].text, color: $('color').value, ocasion: $('ocasion').value };
+  if (!imagen && !editId) throw new Error('Primero sube la imagen del outfit');
+  return { id: editId, imagen: imagen, productoId: $('producto').value, producto: $('producto').selectedOptions[0].text, color: $('color').value, ocasion: $('ocasion').value };
 }
 
 accion('generar', 'La IA está mirando la imagen…', async function () {
-  const o = (await api(Object.assign({ accion: 'describir' }, datos()))).outfit;
+  const d = datos();
+  if (!d.imagen) d.imagen = { mimeType: 'image/jpeg', data: $('vista').src.split(',')[1] };
+  const o = (await api(Object.assign({ accion: 'describir' }, d))).outfit;
   document.querySelectorAll('[data-c]').forEach(function (el) { el.value = o[el.dataset.c] || ''; });
   aviso('Texto listo. Revísalo antes de publicar.');
 });
 
-accion('publicar', 'Publicando…', async function () {
+accion('publicar', 'Guardando…', async function () {
   const outfit = {};
   document.querySelectorAll('[data-c]').forEach(function (el) { outfit[el.dataset.c] = el.value; });
-  await api(Object.assign({ accion: 'publicar', outfit: outfit }, datos()));
-  $('foto').value = ''; $('foto').onchange();
+  const editando = Boolean(editId);
+  await api(Object.assign({ accion: editando ? 'editar' : 'publicar', outfit: outfit }, datos()));
+  limpiar();
   await cargarLista();
-  aviso('¡Look publicado!');
+  aviso(editando ? '¡Cambios guardados!' : '¡Look publicado!');
 });
 </script>
 </body>
