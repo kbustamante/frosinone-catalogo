@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>FROSINONE — Admin de looks</title>
+<style>
+  body{font-family:system-ui,sans-serif;background:#FAF9F6;color:#1C1917;margin:0;padding:24px}
+  main{max-width:640px;margin:auto}
+  section{background:#fff;border:1px solid #e7e5e4;border-radius:14px;padding:18px;margin-bottom:16px}
+  h1{font-size:22px} h2{font-size:16px;margin-top:0}
+  label{display:block;font-size:13px;margin:10px 0 4px;font-weight:600}
+  input,select,textarea{width:100%;box-sizing:border-box;padding:10px;border:1px solid #d6d3d1;border-radius:9px;font:inherit}
+  button{margin-top:14px;padding:11px 18px;border:0;border-radius:9px;background:#8b5a2b;color:#fff;font:inherit;cursor:pointer}
+  button:disabled{opacity:.5}
+  img{max-width:100%;max-height:320px;display:block;margin-top:10px}
+  [hidden]{display:none!important}
+  #msg{position:sticky;bottom:10px;background:#1C1917;color:#fff;padding:12px;border-radius:9px}
+  .look{display:flex;justify-content:space-between;align-items:center;gap:10px;border-top:1px solid #eee;padding:8px 0;font-size:13px}
+  .look button{margin:0;background:#991b1b}
+</style>
+</head>
+<body>
+<main>
+  <h1>FROSINONE — Admin de looks</h1>
+  <p><a href="./">← Ver el catálogo</a></p>
+
+  <section id="login">
+    <label for="clave">Contraseña de administrador</label>
+    <input id="clave" type="password" autocomplete="current-password">
+    <button id="entrar">Entrar</button>
+  </section>
+
+  <div id="panel" hidden>
+    <section>
+      <h2>Nuevo look</h2>
+      <label for="producto">Cartera</label><select id="producto"></select>
+      <label for="color">Color</label><select id="color"></select>
+      <label for="ocasion">Ocasión</label>
+      <select id="ocasion">
+        <option>Ejecutivo / Oficina</option><option>Casual Urbano</option>
+        <option>Noche / Cóctel</option><option>Fin de Semana</option>
+      </select>
+      <label for="foto">Imagen del outfit</label><input id="foto" type="file" accept="image/*">
+      <img id="vista" alt="Vista previa" hidden>
+      <button id="generar">1. Generar texto</button>
+
+      <div id="textos">
+        <label>Título</label><input data-c="outfitTitle">
+        <label>Prenda superior</label><textarea data-c="prendaSuperior"></textarea>
+        <label>Prenda inferior / vestido</label><textarea data-c="prendaInferior"></textarea>
+        <label>Calzado</label><textarea data-c="calzado"></textarea>
+        <label>Accesorios</label><textarea data-c="accesorios"></textarea>
+        <label>Consejo de color</label><textarea data-c="consejoColorimetria"></textarea>
+      </div>
+      <button id="publicar">2. Publicar</button>
+    </section>
+    <section><h2>Looks publicados</h2><div id="lista"></div></section>
+  </div>
+  <p id="msg" role="status" hidden></p>
+</main>
+<script>
+const URL_API = 'https://script.google.com/macros/s/AKfycbwcMoNuzJ0avuw7tM4JesqAJXH91lAXjGJnMufnzFTvlJU_uoR55tMP8o7ewU-UsyFSFA/exec';
+const $ = function (id) { return document.getElementById(id); };
+let clave = '', productos = [], imagen = null;
+
+function aviso(t) { $('msg').textContent = t; $('msg').hidden = !t; }
+
+async function api(cuerpo) {
+  cuerpo.clave = clave;
+  const res = await fetch(URL_API, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(cuerpo) });
+  const data = await res.json();
+  if (!data.ok) throw new Error(data.error);
+  return data;
+}
+
+function accion(boton, texto, fn) {
+  $(boton).onclick = async function () {
+    $(boton).disabled = true;
+    aviso(texto);
+    try { await fn(); } catch (e) { aviso('Error: ' + e.message); }
+    $(boton).disabled = false;
+  };
+}
+
+function colores() {
+  const p = productos.find(function (x) { return x.id === $('producto').value; });
+  $('color').replaceChildren.apply($('color'), p.colors.map(function (c) { return new Option(c); }));
+}
+
+async function cargarLista() {
+  const looks = (await api({ accion: 'todos' })).looks;
+  if (!Array.isArray(looks)) throw new Error('Falta publicar la nueva versión de Code.gs en Apps Script');
+  $('lista').textContent = looks.length ? '' : 'Todavía no hay looks.';
+  looks.forEach(function (l) {
+    const p = productos.find(function (x) { return x.id === l.productoId; });
+    const fila = document.createElement('div');
+    fila.className = 'look';
+    const t = document.createElement('span');
+    t.textContent = (p ? p.name : l.productoId) + ' · ' + l.color + ' · ' + l.ocasion + ' — ' + l.outfit.outfitTitle;
+    const b = document.createElement('button');
+    b.textContent = 'Eliminar';
+    b.onclick = async function () {
+      if (b.dataset.seguro !== '1') { b.dataset.seguro = '1'; b.textContent = '¿Seguro?'; return; }
+      b.disabled = true;
+      try { await api({ accion: 'eliminar', id: l.id }); await cargarLista(); aviso('Look eliminado'); }
+      catch (e) { aviso('Error: ' + e.message); b.disabled = false; }
+    };
+    fila.append(t, b);
+    $('lista').append(fila);
+  });
+}
+
+accion('entrar', 'Entrando…', async function () {
+  clave = $('clave').value;
+  const html = await (await fetch('index.html', { cache: 'no-store' })).text();
+  productos = JSON.parse(html.match(/const INITIAL_PRODUCTS = (\[[\s\S]*?\]);\s*const CATEGORIES/)[1]);
+  $('producto').replaceChildren.apply($('producto'), productos.map(function (p) { return new Option(p.name + ' (' + p.code + ')', p.id); }));
+  colores();
+  await cargarLista();
+  $('login').hidden = true;
+  $('panel').hidden = false;
+  aviso('');
+});
+$('producto').onchange = colores;
+
+// Reduce la imagen a 1000 px y la convierte a JPG
+$('foto').onchange = async function () {
+  imagen = null;
+  $('vista').hidden = true;
+  document.querySelectorAll('[data-c]').forEach(function (el) { el.value = ''; });
+  const f = $('foto').files[0];
+  if (!f) return;
+  try {
+    const bmp = await createImageBitmap(f);
+    const k = Math.min(1, 1000 / Math.max(bmp.width, bmp.height));
+    const c = document.createElement('canvas');
+    c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+    const x = c.getContext('2d');
+    x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+    x.drawImage(bmp, 0, 0, c.width, c.height);
+    const url = c.toDataURL('image/jpeg', 0.85);
+    imagen = { mimeType: 'image/jpeg', data: url.split(',')[1] };
+    $('vista').src = url; $('vista').hidden = false;
+    aviso('');
+  } catch (e) { aviso('No se pudo leer la imagen. Usa JPG o PNG.'); }
+};
+
+function datos() {
+  if (!imagen) throw new Error('Primero sube la imagen del outfit');
+  return { imagen: imagen, productoId: $('producto').value, producto: $('producto').selectedOptions[0].text, color: $('color').value, ocasion: $('ocasion').value };
+}
+
+accion('generar', 'La IA está mirando la imagen…', async function () {
+  const o = (await api(Object.assign({ accion: 'describir' }, datos()))).outfit;
+  document.querySelectorAll('[data-c]').forEach(function (el) { el.value = o[el.dataset.c] || ''; });
+  aviso('Texto listo. Revísalo antes de publicar.');
+});
+
+accion('publicar', 'Publicando…', async function () {
+  const outfit = {};
+  document.querySelectorAll('[data-c]').forEach(function (el) { outfit[el.dataset.c] = el.value; });
+  await api(Object.assign({ accion: 'publicar', outfit: outfit }, datos()));
+  $('foto').value = ''; $('foto').onchange();
+  await cargarLista();
+  aviso('¡Look publicado!');
+});
+</script>
+</body>
+</html>
