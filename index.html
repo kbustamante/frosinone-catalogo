@@ -349,22 +349,23 @@
                       Look Ejecutivo Sofisticado
                     </h4>
                   </div>
-                  <button type="button" onclick="generateAIOutfit()" class="text-xs text-stone-500 hover:text-[#1C1917] px-2.5 py-1.5 rounded-lg hover:bg-stone-100 transition">
+                  <button type="button" id="otherIdeaBtn" onclick="generateAIOutfit()" class="text-xs text-stone-500 hover:text-[#1C1917] px-2.5 py-1.5 rounded-lg hover:bg-stone-100 transition">
                     ↻ Otra idea
                   </button>
                 </div>
 
                 <div class="grid grid-cols-1 md:grid-cols-12 gap-5 items-start">
                   <!-- Imagen Flat-Lay / Lookbook -->
-                  <div class="md:col-span-5 bg-white rounded-xl border border-stone-100 overflow-hidden relative aspect-square flex items-center justify-center">
-                    <img id="resultOutfitImage" src="" alt="Outfit sugerido" class="w-full h-full object-contain hidden">
+                  <div id="resultImageBox" class="md:col-span-7 bg-white rounded-xl border border-stone-100 overflow-hidden relative aspect-square flex items-center justify-center">
+                    <img id="resultOutfitImage" src="" alt="Outfit sugerido" class="w-full h-full object-contain hidden cursor-zoom-in" onclick="openLookZoom()">
+                    <span id="resultZoomHint" style="position:absolute;top:8px;right:8px" class="hidden bg-white/95 border border-stone-200 text-[10px] text-stone-600 px-2 py-0.5 rounded-full pointer-events-none">Toca para ampliar</span>
                     <span id="resultMoodboardBadge" class="hidden absolute bottom-2 left-2 bg-white/95 border border-stone-200 text-[10px] uppercase tracking-wider text-stone-600 px-2 py-0.5 rounded-full">
                       Lookbook Frosinone
                     </span>
                   </div>
 
                   <!-- Desglose de prendas -->
-                  <div class="md:col-span-7 space-y-2.5 text-xs" id="resultGarmentsList"></div>
+                  <div class="md:col-span-5 space-y-2.5 text-xs" id="resultGarmentsList"></div>
                 </div>
 
                 <p id="resultNotice" class="text-[11px] text-stone-500"></p>
@@ -1036,9 +1037,10 @@
       const badgeEl = document.getElementById('resultMoodboardBadge');
 
       imgEl.parentElement.classList.toggle('hidden', !imageSrc);
-      garmentsList.classList.toggle('md:col-span-7', Boolean(imageSrc));
+      garmentsList.classList.toggle('md:col-span-5', Boolean(imageSrc));
       garmentsList.classList.toggle('md:col-span-12', !imageSrc);
 
+      document.getElementById('resultZoomHint').classList.toggle('hidden', !imageSrc);
       if (imageSrc) {
         imgEl.src = imageSrc;
         imgEl.classList.remove('hidden');
@@ -1048,6 +1050,15 @@
         badgeEl.classList.add('hidden');
       }
     }
+
+    function openLookZoom() {
+      const src = document.getElementById('resultOutfitImage').src;
+      if (!src) return;
+      document.getElementById('lookZoomImg').src = src;
+      document.getElementById('lookZoom').classList.remove('hidden');
+    }
+    function closeLookZoom() { document.getElementById('lookZoom').classList.add('hidden'); }
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeLookZoom(); });
 
     async function generateInstantDemoOutfit(product, colorName, occasion, extraNote) {
       const hex = getColorHex(colorName);
@@ -1237,6 +1248,7 @@
         let outfit = null;
         let image = null;
         let notice = '';
+        let hayVarios = true;
 
         // 1. Looks publicados desde el módulo admin
         try {
@@ -1244,6 +1256,7 @@
           if (lista.length) {
             const key = [product.id, color, occasion].join('|');
             lookTurn[key] = key in lookTurn ? lookTurn[key] + 1 : 0;
+            hayVarios = lista.length > 1;
             const look = lista[lookTurn[key] % lista.length];
             image = (await llamar({ accion: 'imagen', id: look.id })).imagen;
             outfit = look.outfit;
@@ -1262,11 +1275,13 @@
             imagen: ref && ref.data ? { mimeType: ref.mimeType, data: ref.data } : null
           })).outfit;
           notice = 'Sugerencia creada con IA. La imagen de este look estará disponible pronto.';
-        } else if (extraNote) {
-          notice = 'Este es un look preparado; no incluye tu detalle adicional.';
+        } else {
+          notice = 'Imagen referencial creada con IA. El color y los detalles pueden variar respecto al producto.' +
+            (extraNote ? ' Este es un look preparado; no incluye tu detalle adicional.' : '');
         }
 
         renderOutfitDetails(outfit, image, false);
+        document.getElementById('otherIdeaBtn').classList.toggle('hidden', Boolean(image) && !hayVarios);
         document.getElementById('resultNotice').textContent = notice;
         resultState.classList.remove('hidden');
       } catch (e) {
@@ -1584,4 +1599,8 @@
     });
   </script>
 
-<span id="PING_IFRAME_FORM_DETECTION" style="display: none;"></span></body></html>
+<span id="PING_IFRAME_FORM_DETECTION" style="display: none;"></span><div id="lookZoom" class="hidden fixed inset-0 z-[100] bg-black/85 flex items-center justify-center p-3" onclick="closeLookZoom()" role="dialog" aria-label="Imagen ampliada del look">
+  <img id="lookZoomImg" src="" alt="Look ampliado" class="max-w-full max-h-full object-contain bg-white rounded-lg">
+  <button type="button" class="absolute top-3 right-4 text-white text-3xl leading-none" aria-label="Cerrar" onclick="closeLookZoom()">×</button>
+</div>
+</body></html>

@@ -4,6 +4,7 @@
 const MODELO = 'gemini-3.1-flash-lite';
 const LIMITE_DIARIO = 100;
 const SIN_TEZ = 'No menciones tono de piel, tez ni estación de color, salvo que la preferencia lo pida.';
+const SIN_CARTERA = 'La cartera ya es la protagonista del look: NO la incluyas en los accesorios ni la menciones como una prenda más. En accesorios solo pon piezas pequeñas (gafas, joyas, cinturón, pañuelo).';
 const CAMPOS = ['outfitTitle', 'prendaSuperior', 'prendaInferior', 'calzado', 'accesorios', 'consejoColorimetria'];
 
 function doPost(e) {
@@ -18,7 +19,7 @@ function doPost(e) {
     const parts = [{ text: 'Eres un asesor de moda de FROSINONE. Producto: ' + t(d.producto) +
       ' (' + t(d.categoria) + '), color: ' + t(d.color) + ', descripción: ' + t(d.descripcion) +
       ', ocasión: ' + t(d.ocasion) + ', preferencia: ' + t(d.preferencia) +
-      '. Si hay imagen, tenla en cuenta. Propón un outfit completo y armonioso en español. ' + SIN_TEZ }];
+      '. Si hay imagen, tenla en cuenta. Propón un outfit completo y armonioso en español. ' + SIN_TEZ + ' ' + SIN_CARTERA }];
     if (d.imagen && d.imagen.data && d.imagen.data.length < 4000000) {
       parts.push({ inlineData: { mimeType: d.imagen.mimeType, data: d.imagen.data } });
     }
@@ -163,6 +164,7 @@ function describirOutfit_(producto, color, ocasion, mimeType, base64) {
     ', para la ocasión ' + String(ocasion).slice(0, 50) +
     '. Describe en español SOLO las prendas, calzado y accesorios que se ven en la imagen. ' +
     'No inventes piezas: si falta alguna categoría, escribe "No incluido en este look". ' +
+    SIN_CARTERA + ' ' +
     'Agrega un título y un consejo de color. ' + SIN_TEZ;
   return llamarGemini_([{ text: texto }, { inlineData: { mimeType: mimeType, data: base64 } }], key);
 }
