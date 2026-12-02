@@ -81,32 +81,15 @@ function manejarLooks_(d) {
   }
   if (d.accion === 'describir') {
     validarImagen_(d.imagen);
-    const key = PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY');
-    if (!key) throw new Error('Falta GEMINI_API_KEY');
-    controlarLimite_();
-    const texto = 'Eres un asesor de moda de FROSINONE. La imagen muestra un outfit con la cartera ' +
-      String(d.producto).slice(0, 100) + ' color ' + String(d.color).slice(0, 50) +
-      ', para la ocasión ' + String(d.ocasion).slice(0, 50) +
-      '. Describe en español SOLO las prendas, calzado y accesorios que se ven en la imagen. ' +
-      'No inventes piezas: si falta alguna categoría, escribe "No incluido en este look". ' +
-      'Agrega un título y un consejo de color. ' + SIN_TEZ;
-    return { ok: true, outfit: llamarGemini_([{ text: texto },
-      { inlineData: { mimeType: d.imagen.mimeType, data: d.imagen.data } }], key) };
+    return { ok: true, outfit: describirOutfit_(d.producto, d.color, d.ocasion, d.imagen.mimeType, d.imagen.data) };
   }
+  if (d.accion && d.accion.indexOf('drive') === 0) return manejarDrive_(d);
   if (d.accion === 'publicar' || d.accion === 'editar') {
     const editando = d.accion === 'editar';
     // Al editar, la imagen es opcional: si no llega, se conserva la actual
     if (!editando || d.imagen) validarImagen_(d.imagen);
-    const outfit = {};
-    CAMPOS.forEach(function (c) {
-      outfit[c] = String((d.outfit || {})[c] || '').trim().slice(0, 600);
-      if (!outfit[c]) throw new Error('Falta el campo ' + c);
-    });
-    const claves = [d.productoId, d.color, d.ocasion].map(function (v) {
-      v = String(v || '').trim().slice(0, 80);
-      if (!v || /^[=+\-@]/.test(v)) throw new Error('Dato no válido');
-      return v;
-    });
+    const outfit = limpiarOutfit_(d.outfit);
+    const claves = limpiarClaves_(d);
     return conBloqueo_(function () {
       const alm = almacen_();
       let i = -1;
@@ -144,6 +127,145 @@ function manejarLooks_(d) {
         }
       }
       throw new Error('Look no encontrado');
+    });
+  }
+  throw new Error('Acción desconocida');
+}
+
+function limpiarOutfit_(o) {
+  const outfit = {};
+  CAMPOS.forEach(function (c) {
+    outfit[c] = String((o || {})[c] || '').trim().slice(0, 600);
+    if (!outfit[c]) throw new Error('Falta el campo ' + c);
+  });
+  return outfit;
+}
+
+function limpiarClaves_(d) {
+  return [d.productoId, d.color, d.ocasion].map(function (v) {
+    v = String(v || '').trim().slice(0, 80);
+    if (!v || /^[=+\-@]/.test(v)) throw new Error('Dato no válido');
+    return v;
+  });
+}
+
+function describirOutfit_(producto, color, ocasion, mimeType, base64) {
+  const key = PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY');
+  if (!key) throw new Error('Falta GEMINI_API_KEY');
+  controlarLimite_();
+  const texto = 'Eres un asesor de moda de FROSINONE. La imagen muestra un outfit con la cartera ' +
+    String(producto).slice(0, 100) + ' color ' + String(color).slice(0, 50) +
+    ', para la ocasión ' + String(ocasion).slice(0, 50) +
+    '. Describe en español SOLO las prendas, calzado y accesorios que se ven en la imagen. ' +
+    'No inventes piezas: si falta alguna categoría, escribe "No incluido en este look". ' +
+    'Agrega un título y un consejo de color. ' + SIN_TEZ;
+  return llamarGemini_([{ text: texto }, { inlineData: { mimeType: mimeType, data: base64 } }], key);
+}
+
+// ===================== IMPORTAR OUTFITS DESDE DRIVE =====================
+// Lee los outfits que ChatGPT guardó en: 1. Carteras > [cartera] > [ocasión]
+// Nombre esperado: CODIGO_Nombre_Color_Ocasion_vN.png  (la columna H de la hoja guarda el archivo origen)
+const RAIZ_CARTERAS = '1tgCV5TBC_HCybsBN3dz4EQoPHGgYzKqN';
+const OCASIONES_ARCHIVO = {
+  'Ejecutivo-Oficina': 'Ejecutivo / Oficina',
+  'Casual-Urbano': 'Casual Urbano',
+  'Noche-Coctel': 'Noche / Cóctel',
+  'Fin-de-Semana': 'Fin de Semana'
+};
+const ORDEN_OCASIONES = ['Ejecutivo / Oficina', 'Casual Urbano', 'Noche / Cóctel', 'Fin de Semana'];
+
+function parsearOutfit_(nombre) {
+  const m = /^([A-Z]{2}-\d+)_([^_]+)_([^_]+)_([^_]+)_v(\d+)\.png$/.exec(String(nombre));
+  if (!m || !OCASIONES_ARCHIVO[m[4]]) return null;
+  return { codigo: m[1], nombre: m[2].replace(/-/g, ' '), color: m[3], ocasion: OCASIONES_ARCHIVO[m[4]], v: Number(m[5]) };
+}
+
+function escanearOutfits_() {
+  const inicio = Date.now();
+  const salida = [];
+  const prods = DriveApp.getFolderById(RAIZ_CARTERAS).getFolders();
+  while (prods.hasNext()) {
+    const subs = prods.next().getFolders();
+    while (subs.hasNext()) {
+      const archivos = subs.next().getFilesByType(MimeType.PNG);
+      while (archivos.hasNext()) {
+        const f = archivos.next();
+        const info = parsearOutfit_(f.getName());
+        if (info) { info.fileId = f.getId(); salida.push(info); }
+      }
+      if (Date.now() - inicio > 270000) throw new Error('La búsqueda tardó demasiado. Inténtalo otra vez.');
+    }
+  }
+  return salida;
+}
+
+function archivoOutfit_(fileId) {
+  const f = DriveApp.getFileById(String(fileId));
+  const info = parsearOutfit_(f.getName());
+  if (!info) throw new Error('El archivo no es un outfit con nombre válido');
+  return { f: f, info: info };
+}
+
+// JPG liviano para la página (si la conversión falla, usa el PNG original si es chico)
+function imagenLiviana_(f) {
+  const blob = f.getBlob();
+  try {
+    const j = blob.getAs('image/jpeg');
+    if (j.getBytes().length <= 1500000) return j;
+  } catch (e) { console.error('No se pudo convertir a JPG: ' + e.message); }
+  if (blob.getBytes().length <= 1900000) return blob;
+  throw new Error('La imagen es demasiado grande');
+}
+
+function manejarDrive_(d) {
+  if (d.accion === 'driveBuscar') {
+    const ya = {};
+    filas_().forEach(function (f) { if (f[7]) ya[String(f[7])] = true; });
+    const ultimas = {};
+    let bloqueados = 0;
+    escanearOutfits_().forEach(function (o) {
+      const k = o.codigo + '|' + o.color + '|' + o.ocasion;
+      if (!ultimas[k] || ultimas[k].v < o.v) ultimas[k] = o;
+    });
+    const items = [];
+    let importados = 0;
+    Object.keys(ultimas).forEach(function (k) {
+      const o = ultimas[k];
+      if (/^ColorPorConfirmar$/i.test(o.color)) { bloqueados++; return; }
+      if (ya[o.fileId]) { importados++; return; }
+      items.push(o);
+    });
+    items.sort(function (a, b) {
+      return a.codigo < b.codigo ? -1 : a.codigo > b.codigo ? 1 :
+        ORDEN_OCASIONES.indexOf(a.ocasion) - ORDEN_OCASIONES.indexOf(b.ocasion);
+    });
+    return { ok: true, items: items, bloqueados: bloqueados, importados: importados };
+  }
+  if (d.accion === 'driveVer') {
+    const f = archivoOutfit_(d.fileId).f;
+    const blob = f.getThumbnail() || imagenLiviana_(f);
+    return { ok: true, imagen: 'data:' + blob.getContentType() + ';base64,' + Utilities.base64Encode(blob.getBytes()) };
+  }
+  if (d.accion === 'driveTexto') {
+    const a = archivoOutfit_(d.fileId);
+    const blob = imagenLiviana_(a.f);
+    return { ok: true, outfit: describirOutfit_(a.info.nombre, d.color || a.info.color, a.info.ocasion,
+      blob.getContentType(), Utilities.base64Encode(blob.getBytes())) };
+  }
+  if (d.accion === 'drivePublicar') {
+    const a = archivoOutfit_(d.fileId);
+    const outfit = limpiarOutfit_(d.outfit);
+    const claves = limpiarClaves_(d);
+    return conBloqueo_(function () {
+      const alm = almacen_();
+      if (filas_().some(function (f) { return String(f[7]) === a.f.getId(); })) throw new Error('Este outfit ya estaba importado');
+      if (!alm.hoja.getRange(1, 8).getValue()) alm.hoja.getRange(1, 8).setValue('origenId');
+      const id = Utilities.getUuid();
+      const blob = imagenLiviana_(a.f);
+      const ext = blob.getContentType() === 'image/png' ? '.png' : '.jpg';
+      const archivoId = alm.carpeta.createFile(blob.copyBlob().setName('look-' + id + ext)).getId();
+      alm.hoja.appendRow([id].concat(claves, [JSON.stringify(outfit), archivoId, new Date(), a.f.getId()]));
+      return { ok: true, id: id };
     });
   }
   throw new Error('Acción desconocida');
@@ -210,7 +332,8 @@ function controlarLimite_() {
     const hoy = Utilities.formatDate(new Date(), 'GMT', 'yyyyMMdd');
     const partes = (p.getProperty('USO') || '').split(':');
     const n = partes[0] === hoy ? Number(partes[1]) : 0;
-    if (n >= LIMITE_DIARIO) throw new Error('Límite diario alcanzado');
+    const tope = Number(p.getProperty('LIMITE_DIARIO')) || LIMITE_DIARIO;
+    if (n >= tope) throw new Error('Límite diario alcanzado (' + tope + '). Mañana se reinicia.');
     p.setProperty('USO', hoy + ':' + (n + 1));
   } finally {
     lock.releaseLock();

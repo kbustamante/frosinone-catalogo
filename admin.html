@@ -22,6 +22,20 @@
   .look span{flex:1}
   .look button.editar{background:#8b5a2b}
   #cancelar{background:#57534e}
+  .nota{font-size:13px;color:#57534e;margin:6px 0}
+  .tarjeta{display:flex;gap:10px;border:1px solid #e7e5e4;border-radius:12px;padding:10px;margin-top:10px}
+  .tarjeta img{width:96px;height:96px;object-fit:contain;background:#f5f5f4;border-radius:8px;margin:0;flex:none}
+  .tarjeta input[type=checkbox]{width:20px;height:20px;flex:none;margin:4px 0 0;padding:0}
+  .tarjeta .cuerpo{flex:1;min-width:0}
+  .tarjeta .tit{font-size:13px;font-weight:600}
+  .tarjeta input[type=text]{padding:6px;font-size:13px;margin-top:4px}
+  .tarjeta details{margin-top:6px;font-size:12px}
+  .tarjeta textarea{min-height:48px;font-size:12px}
+  .est{font-size:12px;margin-top:4px;color:#57534e}
+  .est.ok{color:#166534}.est.mal{color:#991b1b}
+  .barra{position:sticky;top:0;background:#fff;padding:8px 0;display:flex;gap:8px;flex-wrap:wrap;z-index:2}
+  .barra button{margin:0}
+  .sec{background:#57534e}
 </style>
 </head>
 <body>
@@ -59,6 +73,18 @@
       </div>
       <button id="publicar">2. Publicar</button>
       <button id="cancelar" type="button" hidden>Cancelar edición</button>
+    </section>
+    <section id="importar">
+      <h2>Importar outfits desde Drive</h2>
+      <p class="nota">Toma las imágenes que ChatGPT guardó en las carpetas de cada cartera. Reconoce la cartera, la ocasión y el color por el nombre del archivo. No hace falta descargar ni subir nada.</p>
+      <button id="buscar">Buscar outfits nuevos</button>
+      <p class="nota" id="resumen"></p>
+      <div class="barra" id="barra" hidden>
+        <button id="marcar" class="sec" type="button">Marcar / desmarcar todos</button>
+        <button id="textos" type="button">1. Generar textos de los marcados</button>
+        <button id="pubSel" type="button">2. Publicar los marcados con texto</button>
+      </div>
+      <div id="pendientes"></div>
     </section>
     <section><h2>Looks publicados</h2><div id="lista"></div></section>
   </div>
@@ -212,6 +238,146 @@ accion('publicar', 'Guardando…', async function () {
   limpiar();
   await cargarLista();
   aviso(editando ? '¡Cambios guardados!' : '¡Look publicado!');
+});
+
+// ===================== IMPORTAR DESDE DRIVE =====================
+let pendientes = [], cargaId = 0;
+const NOMBRES = { outfitTitle: 'Título', prendaSuperior: 'Prenda superior', prendaInferior: 'Prenda inferior / vestido', calzado: 'Calzado', accesorios: 'Accesorios', consejoColorimetria: 'Consejo de color' };
+
+function norm(t) { return String(t).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[-_]+/g, ' ').trim(); }
+
+function asignar(it) {
+  const mismos = productos.filter(function (p) { return p.code === it.codigo; });
+  const p = mismos.length === 1 ? mismos[0] : mismos.find(function (x) { return norm(x.name) === norm(it.nombre); });
+  it.enSitio = Boolean(p);
+  const sufijo = /\s(I|II|III)$/.exec(it.nombre);
+  it.productoId = p ? p.id : it.codigo.toLowerCase() + (sufijo ? '-' + sufijo[1].toLowerCase() : '');
+  const crudo = it.color.replace(/-/g, ' ');
+  it.colorOk = false;
+  it.colorFinal = crudo;
+  if (p) {
+    const n = norm(crudo);
+    const exacto = p.colors.find(function (c) { return norm(c) === n; });
+    const parecidos = p.colors.filter(function (c) { return norm(c).indexOf(n) >= 0 || n.indexOf(norm(c)) >= 0; });
+    if (exacto) { it.colorFinal = exacto; it.colorOk = true; }
+    else if (parecidos.length === 1) { it.colorFinal = parecidos[0]; it.colorOk = true; }
+  }
+}
+
+function estado(it) {
+  if (!it.enSitio) return ['mal', 'Esta cartera aún no está en la página. Se guardará, pero no se verá hasta agregarla.'];
+  if (!it.colorOk) return ['mal', 'Ese color no está en la ficha de la cartera en la página. Ajusta el color o no se verá.'];
+  return ['ok', 'Cartera y color reconocidos en la página.'];
+}
+
+function dibujar(it) {
+  const t = document.createElement('div');
+  t.className = 'tarjeta';
+  it.el = t;
+  const chk = document.createElement('input');
+  chk.type = 'checkbox'; chk.checked = true;
+  it.chk = chk;
+  const img = document.createElement('img');
+  img.alt = ''; it.img = img;
+  const c = document.createElement('div');
+  c.className = 'cuerpo';
+  const tit = document.createElement('div');
+  tit.className = 'tit';
+  tit.textContent = 'Cartera ' + it.nombre.replace(/^Cartera\s+/, '') + ' (' + it.codigo + ') · ' + it.ocasion + ' · v' + it.v;
+  const col = document.createElement('input');
+  col.type = 'text'; col.value = it.colorFinal; col.setAttribute('aria-label', 'Color');
+  it.colInput = col;
+  const est = document.createElement('div');
+  it.estEl = est;
+  col.oninput = function () {
+    it.colorFinal = col.value.trim();
+    const p = productos.find(function (x) { return x.id === it.productoId; });
+    it.colorOk = Boolean(p && p.colors.indexOf(it.colorFinal) >= 0);
+    pintarEstado(it);
+  };
+  const det = document.createElement('details');
+  const sm = document.createElement('summary');
+  sm.textContent = 'Texto del outfit';
+  det.append(sm);
+  it.campos = {};
+  Object.keys(NOMBRES).forEach(function (k) {
+    const l = document.createElement('label'); l.textContent = NOMBRES[k];
+    const a = document.createElement(k === 'outfitTitle' ? 'input' : 'textarea');
+    it.campos[k] = a; det.append(l, a);
+  });
+  it.det = det;
+  const msg = document.createElement('div');
+  msg.className = 'est'; it.msgEl = msg;
+  c.append(tit, col, est, det, msg);
+  t.append(chk, img, c);
+  pintarEstado(it);
+  return t;
+}
+
+function pintarEstado(it) {
+  const e = estado(it);
+  it.estEl.className = 'est ' + e[0];
+  it.estEl.textContent = e[1];
+}
+
+async function cargarMiniaturas(id) {
+  for (const it of pendientes) {
+    if (id !== cargaId) return;
+    try { it.img.src = (await api({ accion: 'driveVer', fileId: it.fileId })).imagen; } catch (e) { /* sigue */ }
+  }
+}
+
+accion('buscar', 'Buscando outfits en Drive… puede tardar un minuto.', async function () {
+  const r = await api({ accion: 'driveBuscar' });
+  cargaId++;
+  pendientes = r.items;
+  pendientes.forEach(asignar);
+  $('pendientes').replaceChildren.apply($('pendientes'), pendientes.map(dibujar));
+  $('barra').hidden = pendientes.length === 0;
+  $('resumen').textContent = pendientes.length + ' nuevos · ' + r.importados + ' ya importados · ' + r.bloqueados +
+    ' con ColorPorConfirmar (bloqueados hasta que se indique el color).';
+  aviso(pendientes.length ? 'Listo. Genera los textos, revísalos y publica.' : 'No hay outfits nuevos.');
+  cargarMiniaturas(cargaId);
+});
+
+$('marcar').onclick = function () {
+  const todos = pendientes.every(function (it) { return it.chk.checked; });
+  pendientes.forEach(function (it) { it.chk.checked = !todos; });
+};
+
+accion('textos', 'Generando textos…', async function () {
+  const lista = pendientes.filter(function (it) { return it.chk.checked && !it.listo && !it.campos.outfitTitle.value; });
+  let n = 0;
+  for (const it of lista) {
+    aviso('Generando textos… ' + (n + 1) + ' de ' + lista.length);
+    it.msgEl.textContent = 'Generando…';
+    try {
+      const o = (await api({ accion: 'driveTexto', fileId: it.fileId, color: it.colInput.value })).outfit;
+      Object.keys(NOMBRES).forEach(function (k) { it.campos[k].value = o[k] || ''; });
+      it.msgEl.textContent = 'Texto listo. Puedes revisarlo y editarlo.';
+      n++;
+    } catch (e) { it.msgEl.textContent = 'Error: ' + e.message; aviso('Se detuvo: ' + e.message + ' (ya generados: ' + n + ')'); return; }
+  }
+  aviso(n + ' textos generados. Revísalos y pulsa "Publicar".');
+});
+
+accion('pubSel', 'Publicando…', async function () {
+  const lista = pendientes.filter(function (it) { return it.chk.checked && it.campos.outfitTitle.value; });
+  if (!lista.length) { aviso('Marca outfits que ya tengan texto.'); return; }
+  let n = 0;
+  for (const it of lista) {
+    aviso('Publicando… ' + (n + 1) + ' de ' + lista.length);
+    const outfit = {};
+    Object.keys(NOMBRES).forEach(function (k) { outfit[k] = it.campos[k].value; });
+    try {
+      await api({ accion: 'drivePublicar', fileId: it.fileId, productoId: it.productoId, color: it.colInput.value.trim(), ocasion: it.ocasion, outfit: outfit });
+      it.el.remove();
+      pendientes = pendientes.filter(function (x) { return x !== it; });
+      n++;
+    } catch (e) { it.msgEl.textContent = 'Error: ' + e.message; aviso('Se detuvo: ' + e.message + ' (publicados: ' + n + ')'); await cargarLista(); return; }
+  }
+  await cargarLista();
+  aviso(n + ' outfits publicados.');
 });
 </script>
 </body>
