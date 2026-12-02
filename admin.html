@@ -81,7 +81,7 @@
       <p class="nota" id="resumen"></p>
       <div class="barra" id="barra" hidden>
         <button id="marcar" class="sec" type="button">Marcar / desmarcar todos</button>
-        <button id="textos" type="button">1. Generar textos de los marcados</button>
+        <button id="genTextos" type="button">1. Generar textos de los marcados</button>
         <button id="pubSel" type="button">2. Publicar los marcados con texto</button>
       </div>
       <div id="pendientes"></div>
@@ -345,7 +345,7 @@ $('marcar').onclick = function () {
   pendientes.forEach(function (it) { it.chk.checked = !todos; });
 };
 
-accion('textos', 'Generando textos…', async function () {
+accion('genTextos', 'Generando textos…', async function () {
   const lista = pendientes.filter(function (it) { return it.chk.checked && !it.listo && !it.campos.outfitTitle.value; });
   let n = 0;
   for (const it of lista) {
