@@ -61,7 +61,7 @@ function llamarGemini_(parts, key) {
 function manejarLooks_(d) {
   if (d.accion === 'listar') {
     const looks = filas_().filter(function (f) {
-      return f[1] === d.productoId && f[2] === d.color && f[3] === d.ocasion;
+      return f[1] === d.productoId && norm_(f[2]) === norm_(d.color) && norm_(f[3]) === norm_(d.ocasion);
     }).map(function (f) { return { id: f[0], outfit: JSON.parse(f[4]) }; });
     return { ok: true, looks: looks };
   }
@@ -130,6 +130,11 @@ function manejarLooks_(d) {
     });
   }
   throw new Error('Acción desconocida');
+}
+
+// Compara sin tildes, sin mayúsculas y tratando guiones como espacios (Marron = Marrón)
+function norm_(t) {
+  return String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[-_]+/g, ' ').trim();
 }
 
 function limpiarOutfit_(o) {
