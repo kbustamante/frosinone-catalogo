@@ -271,6 +271,24 @@ function manejarDrive_(d) {
   throw new Error('Acción desconocida');
 }
 
+// Ejecútala UNA vez desde el editor (y otra vez cuando ChatGPT agregue imágenes modelo nuevas).
+// Hace visibles con enlace las imágenes "_modelo.png" de 1. Carteras, para mostrarlas en el catálogo.
+function compartirModelos() {
+  let n = 0;
+  const prods = DriveApp.getFolderById(RAIZ_CARTERAS).getFolders();
+  while (prods.hasNext()) {
+    const archivos = prods.next().getFilesByType(MimeType.PNG);
+    while (archivos.hasNext()) {
+      const f = archivos.next();
+      if (/_modelo\.png$/.test(f.getName())) {
+        f.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+        n++;
+      }
+    }
+  }
+  console.log('Imágenes modelo compartidas: ' + n);
+}
+
 function validarClave_(clave) {
   const real = PropertiesService.getScriptProperties().getProperty('ADMIN_PASSWORD');
   if (!real || real.length < 10) throw new Error('Configura ADMIN_PASSWORD (mínimo 10 caracteres)');
